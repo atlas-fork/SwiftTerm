@@ -164,8 +164,16 @@ struct KittyKeyboardEncoder {
     let applicationCursor: Bool
     let applicationKeypad: Bool
     let backspaceSendsControlH: Bool
+    /// xterm's modifyOtherKeys level, used while the kitty flags are empty;
+    /// see ModifyOtherKeys.swift.
+    var modifyOtherKeys: Int = 0
+    /// xterm's formatOtherKeys: 0 for `CSI 27 ; m ; k ~`, 1 for `CSI k ; m u`.
+    var formatOtherKeys: Int = 0
 
     func encode(_ event: KittyKeyEvent) -> [UInt8]? {
+        if let otherKey = modifyOtherKeysSequence(for: event) {
+            return otherKey
+        }
         let wantsAllKeys = flags.contains(.reportAllKeys)
         let wantsDisambiguate = flags.contains(.disambiguate) || wantsAllKeys
         let wantsEvents = flags.contains(.reportEvents)

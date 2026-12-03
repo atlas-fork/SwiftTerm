@@ -2979,12 +2979,14 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
     private func kittyEncoder() -> KittyKeyboardEncoder {
         let terminalState = withTerminal { terminal in
             (terminal.keyboardEnhancementFlags, terminal.applicationCursor, terminal.applicationKeypad,
-             terminal.backarrowKeyMode)
+             terminal.backarrowKeyMode, terminal.modifyOtherKeys, terminal.formatOtherKeys)
         }
         return KittyKeyboardEncoder(flags: terminalState.0,
                                     applicationCursor: terminalState.1,
                                     applicationKeypad: terminalState.2,
-                                    backspaceSendsControlH: backspaceSendsControlH || terminalState.3)
+                                    backspaceSendsControlH: backspaceSendsControlH || terminalState.3,
+                                    modifyOtherKeys: terminalState.4,
+                                    formatOtherKeys: terminalState.5)
     }
 
     private func kittyModifiers(from key: UIKey, includeOption: Bool) -> KittyKeyboardModifiers {

@@ -23,14 +23,22 @@ public struct TerminalKeyboardModes: Equatable, Sendable {
     public var applicationKeypad: Bool
     /// DECBKM: Backspace sends BS (Control-H) and not DEL.
     public var backarrowKeyMode: Bool
+    /// xterm's modifyOtherKeys level that the program set (XTMODKEYS); it
+    /// applies while `kittyFlags` is empty.
+    public var modifyOtherKeys: Int
+    /// xterm's formatOtherKeys that the program set (XTFMTKEYS).
+    public var formatOtherKeys: Int
 
     /// Creates the modes. The defaults are the modes of a terminal after a reset.
     public init (kittyFlags: KittyKeyboardFlags = [], applicationCursor: Bool = false,
-                 applicationKeypad: Bool = false, backarrowKeyMode: Bool = false) {
+                 applicationKeypad: Bool = false, backarrowKeyMode: Bool = false,
+                 modifyOtherKeys: Int = 0, formatOtherKeys: Int = 0) {
         self.kittyFlags = kittyFlags
         self.applicationCursor = applicationCursor
         self.applicationKeypad = applicationKeypad
         self.backarrowKeyMode = backarrowKeyMode
+        self.modifyOtherKeys = modifyOtherKeys
+        self.formatOtherKeys = formatOtherKeys
     }
 
     /// The modes in a `Terminal.hostInputModes` value.
@@ -39,6 +47,8 @@ public struct TerminalKeyboardModes: Equatable, Sendable {
         applicationCursor = hostInputModes & 1 != 0
         applicationKeypad = hostInputModes & 2 != 0
         backarrowKeyMode = hostInputModes & 0x10000 != 0
+        modifyOtherKeys = Int((hostInputModes >> 17) & 3)
+        formatOtherKeys = Int((hostInputModes >> 19) & 1)
     }
 }
 
@@ -385,6 +395,26 @@ public final class TerminalKeyboardRouter {
                 return
             default:
                 break
+            }
+        }
+
+        // Return, Tab, Escape and Backspace reach doCommand without their
+        // modifiers. A program that set modifyOtherKeys gets them here with
+        // the modifiers (Shift+Return, Control+Tab).
+        if keyboardEnhancementFlags.isEmpty,
+           modes.modifyOtherKeys > 0,
+           !eventFlags.contains(.command),
+           let key = textlessKey(for: event) {
+            let keyEvent = KittyKeyEvent(key: .functional(key),
+                                         modifiers: kittyModifiers(from: event, includeOption: optionIsMeta(for: event)),
+                                         eventType: event.isARepeat ? .repeatPress : .press,
+                                         text: nil,
+                                         shiftedKey: nil,
+                                         baseLayoutKey: nil,
+                                         composing: isComposing)
+            if encoder(for: modes).modifyOtherKeysSequence(for: keyEvent) != nil,
+               sendKittyEvent(keyEvent) {
+                return
             }
         }
 
@@ -877,22 +907,31 @@ public final class TerminalKeyboardRouter {
             host.keyboardRouter(send: bytes)
             return
         }
+        // A program that set modifyOtherKeys gets the modifiers that the
+        // legacy bytes lose (Control+Shift+A, Alt+1).
+        let otherKey = encoder(for: host.keyboardModes).modifyOtherKeysSequence(for: kittyEvent)
         host.keyboardRouter(send: TerminalKeyEvent(event: kittyEvent, backspaceSendsControlH: host.backspaceSendsControlH),
-                            bytes: bytes)
+                            bytes: otherKey ?? bytes)
+    }
+
+    private func encoder (for modes: TerminalKeyboardModes) -> KittyKeyboardEncoder {
+        KittyKeyboardEncoder(flags: modes.kittyFlags,
+                             applicationCursor: modes.applicationCursor,
+                             applicationKeypad: modes.applicationKeypad,
+                             backspaceSendsControlH: (host?.backspaceSendsControlH ?? false) || modes.backarrowKeyMode,
+                             modifyOtherKeys: modes.modifyOtherKeys,
+                             formatOtherKeys: modes.formatOtherKeys)
     }
 
     @discardableResult
     private func sendKittyEvent (_ event: KittyKeyEvent) -> Bool {
         guard let host else { return false }
         let modes = host.keyboardModes
-        let encoder = KittyKeyboardEncoder(flags: modes.kittyFlags,
-                                           applicationCursor: modes.applicationCursor,
-                                           applicationKeypad: modes.applicationKeypad,
-                                           backspaceSendsControlH: host.backspaceSendsControlH || modes.backarrowKeyMode)
-        guard let bytes = encoder.encode(event) else { return false }
+        let keyEncoder = encoder(for: modes)
+        guard let bytes = keyEncoder.encode(event) else { return false }
         host.keyboardRouter(send: TerminalKeyEvent(event: event, backspaceSendsControlH: host.backspaceSendsControlH),
                             bytes: bytes)
-        if encoder.flags.contains(.reportEvents),
+        if keyEncoder.flags.contains(.reportEvents),
            event.eventType != .release,
            let keyCode = keyDownCode {
             switch event.key {

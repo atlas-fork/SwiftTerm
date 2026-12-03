@@ -5148,7 +5148,9 @@ extension TerminalView: TerminalKeyboardHost {
             TerminalKeyboardModes(kittyFlags: terminal.keyboardEnhancementFlags,
                                   applicationCursor: terminal.applicationCursor,
                                   applicationKeypad: terminal.applicationKeypad,
-                                  backarrowKeyMode: terminal.backarrowKeyMode)
+                                  backarrowKeyMode: terminal.backarrowKeyMode,
+                                  modifyOtherKeys: terminal.modifyOtherKeys,
+                                  formatOtherKeys: terminal.formatOtherKeys)
         }
     }
 

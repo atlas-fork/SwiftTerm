@@ -270,5 +270,63 @@ struct KeyboardRouterTests {
         #expect(view.interpreted.count == 1)
         #expect(capture.sent == EscapeSequences.moveLeftNormal)
     }
+
+    /// A program that set modifyOtherKeys (tmux asks for level 2) gets the
+    /// modifiers that the legacy bytes lose; without it the keys are as before.
+    @Test func modifyOtherKeysKeepsTheModifiersOfReturnAndControlKeys() throws {
+        func key(_ characters: String, ignoring: String, code: UInt16,
+                 modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: characters,
+                                          charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: code))
+        }
+        let shiftReturn = try key("\r", ignoring: "\r", code: 36, modifiers: .shift)
+        let controlReturn = try key("\r", ignoring: "\r", code: 36, modifiers: .control)
+        let controlA = try key("\u{1}", ignoring: "a", code: 0, modifiers: .control)
+
+        func sent(_ event: NSEvent, modes: TerminalKeyboardModes) -> [UInt8] {
+            let host = RecordingHost(frame: .zero)
+            host.keyboardModes = modes
+            let router = TerminalKeyboardRouter(host: host)
+            host.interpret = { _ in router.doCommand(#selector(NSResponder.insertNewline(_:))) }
+            router.keyDown(event)
+            return (host.keys.map(\.bytes) + host.bytes).flatMap { $0 }
+        }
+
+        let level2 = TerminalKeyboardModes(modifyOtherKeys: 2)
+        #expect(sent(shiftReturn, modes: level2) == Array("\u{1b}[27;2;13~".utf8))
+        #expect(sent(controlReturn, modes: level2) == Array("\u{1b}[27;5;13~".utf8))
+        #expect(sent(controlA, modes: level2) == Array("\u{1b}[27;5;97~".utf8))
+
+        let csiU = TerminalKeyboardModes(modifyOtherKeys: 2, formatOtherKeys: 1)
+        #expect(sent(shiftReturn, modes: csiU) == Array("\u{1b}[13;2u".utf8))
+
+        let legacy = TerminalKeyboardModes()
+        #expect(sent(shiftReturn, modes: legacy) == [0x0d])
+        #expect(sent(controlA, modes: legacy) == [0x01])
+
+        let kitty = TerminalKeyboardModes(kittyFlags: [.disambiguate], modifyOtherKeys: 2)
+        #expect(sent(shiftReturn, modes: kitty) == Array("\u{1b}[13;2u".utf8))
+    }
+
+    /// The modes a remote view reads from `Terminal.hostInputModes`.
+    @Test func hostInputModesCarryModifyOtherKeys() {
+        let terminal = Terminal(delegate: Capture())
+        terminal.feed(text: "\u{1b}[>4;2m\u{1b}[>4;1f")
+        let modes = TerminalKeyboardModes(hostInputModes: terminal.hostInputModes)
+        #expect(modes.modifyOtherKeys == 2)
+        #expect(modes.formatOtherKeys == 1)
+    }
+
+    /// The view reads the level the program set.
+    @Test func terminalViewReportsModifyOtherKeys() {
+        let view = TerminalView(frame: CGRect(origin: .zero, size: .init(width: 640, height: 320)))
+        view.feed(text: "\u{1b}[>4;2m")
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while view.keyboardModes.modifyOtherKeys != 2, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        #expect(view.keyboardModes.modifyOtherKeys == 2)
+    }
 }
 #endif

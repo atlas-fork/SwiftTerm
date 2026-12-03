@@ -7,12 +7,15 @@ public extension Terminal {
 
     /// Bit 0: application cursor; bit 1: application keypad; bit 2: bracketed
     /// paste; bit 3: Kitty paste. Bits 8...12 contain Kitty keyboard flags.
-    /// Bit 16: DECBKM (Backspace sends BS).
+    /// Bit 16: DECBKM (Backspace sends BS). Bits 17...18: the modifyOtherKeys
+    /// level; bit 19: formatOtherKeys.
     var hostInputModes: UInt32 {
         (applicationCursor ? 1 : 0) | (applicationKeypad ? 2 : 0)
             | (bracketedPasteMode ? 4 : 0) | (kittyPasteEventsEnabled ? 8 : 0)
             | (UInt32(keyboardEnhancementFlags.rawValue) << 8)
             | (backarrowKeyMode ? 0x10000 : 0)
+            | (UInt32(modifyOtherKeys & 3) << 17)
+            | (UInt32(formatOtherKeys & 1) << 19)
     }
 
     /// Send committed typing text on the terminal processing executor.
@@ -24,7 +27,8 @@ public extension Terminal {
                                  text: text, shiftedKey: nil, baseLayoutKey: nil)
         let encoder = KittyKeyboardEncoder(flags: keyboardEnhancementFlags,
             applicationCursor: applicationCursor, applicationKeypad: applicationKeypad,
-            backspaceSendsControlH: false)
+            backspaceSendsControlH: false, modifyOtherKeys: modifyOtherKeys,
+            formatOtherKeys: formatOtherKeys)
         guard let bytes = encoder.encode(event), !bytes.isEmpty else { return false }
         sendUserInput(bytes[...])
         return true
@@ -70,7 +74,8 @@ public extension Terminal {
             eventType: type, text: text, shiftedKey: shiftedKey == 0 ? nil : UnicodeScalar(shiftedKey),
             baseLayoutKey: baseLayoutKey == 0 ? nil : UnicodeScalar(baseLayoutKey), composing: composing)
         let encoder = KittyKeyboardEncoder(flags: flags, applicationCursor: applicationCursor,
-            applicationKeypad: applicationKeypad, backspaceSendsControlH: backspaceSendsControlH || backarrowKeyMode)
+            applicationKeypad: applicationKeypad, backspaceSendsControlH: backspaceSendsControlH || backarrowKeyMode,
+            modifyOtherKeys: modifyOtherKeys, formatOtherKeys: formatOtherKeys)
         guard let bytes = encoder.encode(event) else { return 2 }
         sendUserInput(bytes[...])
         return 1

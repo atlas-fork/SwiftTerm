@@ -1536,7 +1536,9 @@ open class Terminal {
 
         keyboardModeNormal = KeyboardModeState()
         keyboardModeAlt = KeyboardModeState()
-        
+        cold.modifyOtherKeys = 0
+        cold.formatOtherKeys = 0
+
         // charset'
         gCharsets = [CharSets.defaultCharset, nil, nil, nil]
         charset = gCharsets[0]
@@ -4004,6 +4006,10 @@ open class Terminal {
         var foregroundOverride: (host: Color, osc: Color)? = nil
         /// As `foregroundOverride`, for OSC 11 and OSC 111.
         var backgroundOverride: (host: Color, osc: Color)? = nil
+        /// xterm's modifyOtherKeys (XTMODKEYS) and formatOtherKeys
+        /// (XTFMTKEYS); see ModifyOtherKeys.swift.
+        var modifyOtherKeys = 0
+        var formatOtherKeys = 0
     }
 
     // As `reportedOnly`, this is after the hot fields. Internal, so that
@@ -6642,6 +6648,9 @@ open class Terminal {
             default:
                 break
             }
+        } else if collect == [UInt8 (ascii: ">")] {
+            // CSI > Ps n: disable a key modifier option
+            cmdDisableKeyModifierOptions(pars)
         }
     }
 
@@ -6718,10 +6727,11 @@ open class Terminal {
         case 0:
             cmdCharAttributes(pars)
         case 1:
-            // Configure Modifier Key Reporting Formats
-            // TODO: XTMODKEYS
+            // XTMODKEYS (CSI > Pp ; Pv m) and XTQMODKEYS (CSI ? Pp m)
             if collect[0] == UInt8(ascii: ">") {
-                break
+                cmdSetKeyModifierOptions(pars, colonMask: parser._parsColonMask)
+            } else if collect[0] == UInt8(ascii: "?") {
+                cmdQueryKeyModifierOptions(pars)
             }
         default:
             break
@@ -7502,6 +7512,13 @@ open class Terminal {
     //
     func cmdHVPosition (_ pars: CsiParameters, _ collect: cstring)
     {
+        if !collect.isEmpty {
+            // CSI > Pp ; Pv f is XTFMTKEYS, not a cursor position.
+            if collect == [UInt8 (ascii: ">")] {
+                cmdSetKeyFormatOptions(pars, colonMask: parser._parsColonMask)
+            }
+            return
+        }
         cursorStartsNewGrapheme = true
         var p = 1
         var q = 1
