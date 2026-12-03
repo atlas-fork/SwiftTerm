@@ -564,9 +564,9 @@ public final class TerminalKeyboardRouter {
                     controlBytes = TerminalView.controlBytes(forEventCharacters: String(baseLayoutKey))
                 }
 
-                if !controlBytes.isEmpty {
-                    sendLegacyKey(event, bytes: controlBytes)
-                }
+                // With no legacy bytes (Control+1) the key can still go as a
+                // modifyOtherKeys sequence; otherwise nothing is sent.
+                sendLegacyKey(event, bytes: controlBytes)
                 return
             }
         } else if eventFlags.contains (.function) {
@@ -904,14 +904,26 @@ public final class TerminalKeyboardRouter {
     private func sendLegacyKey (_ event: NSEvent, bytes: [UInt8]) {
         guard let host else { return }
         guard let kittyEvent = kittyTextEvent(from: event, eventType: event.isARepeat ? .repeatPress : .press) else {
-            host.keyboardRouter(send: bytes)
+            if !bytes.isEmpty {
+                host.keyboardRouter(send: bytes)
+            }
             return
         }
         // A program that set modifyOtherKeys gets the modifiers that the
-        // legacy bytes lose (Control+Shift+A, Alt+1).
-        let otherKey = encoder(for: host.keyboardModes).modifyOtherKeysSequence(for: kittyEvent)
+        // legacy bytes lose (Control+Shift+A, Alt+1). xterm reports the key
+        // with Shift applied, not the character Option composes (Option+Shift+A
+        // is A, not Å).
+        var otherKeyEvent = kittyEvent
+        let flags = event.modifierFlags
+        if flags.contains(.option), flags.contains(.shift), !flags.contains(.control) {
+            otherKeyEvent.shiftedKey = event.characters(byApplyingModifiers: [.shift])?.unicodeScalars.first
+                ?? kittyEvent.shiftedKey
+        }
+        let otherKey = encoder(for: host.keyboardModes).modifyOtherKeysSequence(for: otherKeyEvent)
+        let sent = otherKey ?? bytes
+        guard !sent.isEmpty else { return }
         host.keyboardRouter(send: TerminalKeyEvent(event: kittyEvent, backspaceSendsControlH: host.backspaceSendsControlH),
-                            bytes: otherKey ?? bytes)
+                            bytes: sent)
     }
 
     private func encoder (for modes: TerminalKeyboardModes) -> KittyKeyboardEncoder {

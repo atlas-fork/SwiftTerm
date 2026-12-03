@@ -612,7 +612,7 @@ struct KittyKeyboardEncoder {
         return output
     }
 
-    private func legacyControlMapping(for scalar: UnicodeScalar) -> UInt8? {
+    func legacyControlMapping(for scalar: UnicodeScalar) -> UInt8? {
         let mapping: [UnicodeScalar: UInt8] = [
             " ": 0,
             "/": 31,

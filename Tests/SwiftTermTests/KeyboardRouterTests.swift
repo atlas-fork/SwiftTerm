@@ -305,6 +305,11 @@ struct KeyboardRouterTests {
         #expect(sent(shiftReturn, modes: legacy) == [0x0d])
         #expect(sent(controlA, modes: legacy) == [0x01])
 
+        // Control+1 has no legacy byte: nothing without modifyOtherKeys, the key with it.
+        let controlOne = try key("1", ignoring: "1", code: 18, modifiers: .control)
+        #expect(sent(controlOne, modes: legacy).isEmpty)
+        #expect(sent(controlOne, modes: level2) == Array("\u{1b}[27;5;49~".utf8))
+
         let kitty = TerminalKeyboardModes(kittyFlags: [.disambiguate], modifyOtherKeys: 2)
         #expect(sent(shiftReturn, modes: kitty) == Array("\u{1b}[13;2u".utf8))
     }

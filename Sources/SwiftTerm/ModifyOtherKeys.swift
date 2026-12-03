@@ -121,7 +121,10 @@ extension KittyKeyboardEncoder {
 
     /// An ordinary key, as xterm's ModifyOtherKeys tells them apart.
     private enum OtherKey {
-        case enter, tab, escape, backspace
+        case enter, tab, escape
+        /// The Backspace key as xterm's backarrow toggle leaves it: BS, or
+        /// DEL (`delete`) with Control taken out of the modifiers.
+        case backspace, delete
         /// A key that types a character; the value is the character with
         /// Shift applied (xterm reports the key symbol, which includes Shift).
         case character(UInt32)
@@ -133,11 +136,20 @@ extension KittyKeyboardEncoder {
     func modifyOtherKeysSequence(for event: KittyKeyEvent) -> [UInt8]? {
         guard flags.isEmpty, modifyOtherKeys > 0,
               event.eventType != .release, !event.composing,
-              let key = otherKey(for: event) else {
+              var key = otherKey(for: event) else {
             return nil
         }
-        let modifiers = event.modifiers.intersection(Self.otherKeysModifiers)
-        guard !modifiers.isEmpty, modifyOtherKeysApplies(to: key, modifiers: modifiers) else {
+        var modifiers = event.modifiers.intersection(Self.otherKeysModifiers)
+        guard !modifiers.isEmpty else {
+            return nil
+        }
+        // xterm's IsBackarrowToggle: Backspace sends DEL when DECBKM is off,
+        // and Control turns that around; a key sent as DEL drops Control.
+        if case .backspace = key, !backspaceSendsControlH != modifiers.contains(.ctrl) {
+            key = .delete
+            modifiers.remove(.ctrl)
+        }
+        guard modifyOtherKeysApplies(to: key, modifiers: modifiers) else {
             return nil
         }
         let code = keyCode(for: key)
@@ -171,7 +183,8 @@ extension KittyKeyboardEncoder {
         case .enter: return UInt32(ControlCodes.CR)
         case .tab: return UInt32(ControlCodes.HT)
         case .escape: return UInt32(ControlCodes.ESC)
-        case .backspace: return UInt32(backspaceSendsControlH ? ControlCodes.BS : ControlCodes.DEL)
+        case .backspace: return UInt32(ControlCodes.BS)
+        case .delete: return UInt32(ControlCodes.DEL)
         case .character(let value): return value
         }
     }
@@ -181,9 +194,14 @@ extension KittyKeyboardEncoder {
         (0x40...0x7f).contains(value)
     }
 
-    /// xterm's `IsControlAlias`: the key itself types a control character.
-    private func isControlAlias(_ value: UInt32) -> Bool {
-        value < 0x20 || value == 0x7f
+    /// xterm's `IsControlAlias`: the key, with the modifiers held, types a
+    /// control character (Control+Space and Control+2 type NUL).
+    private func isControlAlias(_ value: UInt32, modifiers: KittyKeyboardModifiers) -> Bool {
+        guard modifiers.contains(.ctrl), let scalar = UnicodeScalar(value),
+              let mapped = legacyControlMapping(for: scalar) else {
+            return false
+        }
+        return mapped < ControlCodes.SP || mapped == ControlCodes.DEL
     }
 
     private func modifyOtherKeysApplies(to key: OtherKey, modifiers: KittyKeyboardModifiers) -> Bool {
@@ -194,20 +212,23 @@ extension KittyKeyboardEncoder {
     }
 
     /// Level 1 leaves the keys that already carry a modifier alone: Shift on
-    /// a printable key, Control on a letter, Backspace.
+    /// a printable key or on Tab (CSI Z), Control on a letter or on a key
+    /// that types a control character, Backspace.
     private func levelOneApplies(to key: OtherKey, modifiers: KittyKeyboardModifiers) -> Bool {
         switch key {
-        case .backspace:
+        case .backspace, .delete:
             return false
-        case .enter, .tab:
+        case .enter:
             return true
+        case .tab:
+            return modifiers != .shift
         case .escape:
             return modifiers != .shift && !modifiers.subtracting(.ctrl).isEmpty
         case .character(let value):
             if isControlInput(value) {
                 return modifiers != .ctrl && modifiers != .shift
             }
-            if isControlAlias(value) {
+            if isControlAlias(value, modifiers: modifiers) {
                 return modifiers != .shift && !modifiers.subtracting(.ctrl).isEmpty
             }
             // A printable key is already associated with Shift.
@@ -216,13 +237,15 @@ extension KittyKeyboardEncoder {
         }
     }
 
-    /// Level 2 applies every modifier. Control+Backspace stays BS (xterm
-    /// strips Control there), and Shift alone on a key that is not a letter
-    /// or a space types the shifted character.
+    /// Level 2 applies every modifier. Control alone on Backspace stays BS,
+    /// and Shift alone on a key that is not a letter or a space types the
+    /// shifted character.
     private func levelTwoApplies(to key: OtherKey, modifiers: KittyKeyboardModifiers) -> Bool {
         switch key {
         case .backspace:
             return !modifiers.subtracting(.ctrl).isEmpty
+        case .delete:
+            return !modifiers.isEmpty
         case .enter, .tab, .escape:
             return true
         case .character(let value):

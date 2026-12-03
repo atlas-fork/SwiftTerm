@@ -7512,11 +7512,10 @@ open class Terminal {
     //
     func cmdHVPosition (_ pars: CsiParameters, _ collect: cstring)
     {
-        if !collect.isEmpty {
-            // CSI > Pp ; Pv f is XTFMTKEYS, not a cursor position.
-            if collect == [UInt8 (ascii: ">")] {
-                cmdSetKeyFormatOptions(pars, colonMask: parser._parsColonMask)
-            }
+        // CSI > Pp ; Pv f is XTFMTKEYS, not a cursor position. The parser
+        // keeps the colon mask for SGR only, so none is passed here.
+        if collect == [UInt8 (ascii: ">")] {
+            cmdSetKeyFormatOptions(pars, colonMask: 0)
             return
         }
         cursorStartsNewGrapheme = true

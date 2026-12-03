@@ -84,9 +84,9 @@ struct ModifyOtherKeysTests {
 
     private func encode(_ key: KittyKey, _ modifiers: KittyKeyboardModifiers, level: Int, format: Int = 0,
                         shiftedKey: UnicodeScalar? = nil, flags: KittyKeyboardFlags = [],
-                        eventType: KittyKeyboardEventType = .press) -> String? {
+                        eventType: KittyKeyboardEventType = .press, backspaceSendsControlH: Bool = false) -> String? {
         let encoder = KittyKeyboardEncoder(flags: flags, applicationCursor: false, applicationKeypad: false,
-                                           backspaceSendsControlH: false, modifyOtherKeys: level,
+                                           backspaceSendsControlH: backspaceSendsControlH, modifyOtherKeys: level,
                                            formatOtherKeys: format)
         let event = KittyKeyEvent(key: key, modifiers: modifiers, eventType: eventType, text: nil,
                                   shiftedKey: shiftedKey, baseLayoutKey: nil)
@@ -120,6 +120,28 @@ struct ModifyOtherKeysTests {
         #expect(encode(.unicode(49), .ctrl, level: 1) == "\(esc)[27;5;49~")
         #expect(encode(.unicode(49), .shift, level: 1, shiftedKey: "!") == "!")
         #expect(encode(.functional(.backspace), .alt, level: 1) == "\(esc)\u{7f}")
+    }
+
+    @Test func levelOneLeavesKeysThatTypeAControlCharacter() {
+        #expect(encode(.unicode(32), .ctrl, level: 1) == "\u{0}")
+        #expect(encode(.unicode(50), .ctrl, level: 1) == "\u{0}")
+        #expect(encode(.unicode(32), [.ctrl, .alt], level: 1) == "\(esc)[27;7;32~")
+        #expect(encode(.functional(.tab), .shift, level: 1) == "\(esc)[Z")
+        #expect(encode(.unicode(32), .ctrl, level: 2) == "\(esc)[27;5;32~")
+    }
+
+    /// xterm's backarrow toggle: with DECBKM off Backspace is DEL and Control makes it BS.
+    @Test func backspaceFollowsTheBackarrowToggle() {
+        #expect(encode(.functional(.backspace), [.ctrl, .shift], level: 2) == "\(esc)[27;6;8~")
+        #expect(encode(.functional(.backspace), .shift, level: 2) == "\(esc)[27;2;127~")
+        #expect(encode(.functional(.backspace), .shift, level: 2, backspaceSendsControlH: true) == "\(esc)[27;2;8~")
+        #expect(encode(.functional(.backspace), [.ctrl, .shift], level: 2, backspaceSendsControlH: true) == "\(esc)[27;2;127~")
+    }
+
+    @Test func xtfmtkeysAfterAColonSgrInTheSameFeed() {
+        let (terminal, _) = TerminalTestHarness.makeTerminal()
+        terminal.feed(text: "\(esc)[4:3m\(esc)[>4;1f")
+        #expect(terminal.formatOtherKeys == 1)
     }
 
     @Test func formatOtherKeysOneSendsCsiU() {
